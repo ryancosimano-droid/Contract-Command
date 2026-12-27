@@ -1,9 +1,29 @@
 # Contract Command
 
-A single-page website for reselling supplies to the US government: browse open requests, track deals, work out profit, write supplier price requests and follow a legal checklist.
+A free website for finding government requests, checking suppliers and working out the money before you quote.
 
-Open `index.html` in any browser. There is nothing to install.
+Open it: https://ryancosimano-droid.github.io/Contract-Command/
 
-Deals are saved only in the browser you use. They are never uploaded here. Use **Backup and restore** on the Deals tab to move them.
+## Your data
+- What you type stays in your own browser. It isn't sent to this repository.
+- Download a backup in Settings after each session. Backups from the first version still restore.
+- This repository is public. Never add quotes, tax numbers, bank details, passwords or API keys to it.
 
-The request list is a snapshot of the official SAM.gov data from December 25, 2026.
+## Request list
+A free GitHub Action runs `scripts/update_opportunities.py` daily. It reads the public SAM.gov data file, so it needs no API key. To run it by hand, open the Actions tab, choose **Update government requests**, then **Run workflow**.
+
+## Files
+| Path | Purpose |
+| --- | --- |
+| `js/core.js` | Money, dates, cash flow, scoring and saved-data upgrades |
+| `js/ui.js`, `js/views.js`, `js/actions.js` | Pages and buttons |
+| `js/learn.js`, `js/start.js`, `js/research.js` | Lessons, setup steps, rules and researched deals |
+| `js/docs.js` | Word, Excel, CSV and locked backups |
+
+## Test
+```bash
+node --test tests/core.test.js
+python3 -m http.server 8123 --directory ..
+BASE=http://localhost:8123/Contract-Command/ node tests/app.test.js
+```
+See `IMPLEMENTATION.md` for what is finished.

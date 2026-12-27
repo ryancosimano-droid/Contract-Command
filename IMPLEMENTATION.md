@@ -1,0 +1,24 @@
+# Implementation checklist
+
+Updated December 27, 2026. Tick an item only after it has been tested.
+
+- [x] Data: version 2 format, upgrade from version 1, original kept, old backups restore
+- [x] Interface: sidebar, search, alerts, page guides, light and dark, phone layout
+- [x] Setup roadmap with New Jersey and South Carolina steps, and a cost list
+- [x] Dashboard from real entries only, with practice deals left out
+- [x] Requests: filters, saved searches, watchlist, import, manual entry, duplicate and change detection
+- [x] Deal workspace: requirements, suppliers, financials, compliance, documents, messages, tasks, after award, activity
+- [x] Price calculator, payment timeline, nine stress tests and funding check
+- [x] Score with evidence percentage and blockers
+- [x] 13 message templates, 11 document types, 2 reports
+- [x] 17 lessons, 9 exercises, 73 glossary terms, 4 practice deals
+- [x] Encrypted backup, import cleaning and spreadsheet formula protection
+- [x] Research: 18 requests checked, 3 in depth, 6 scrubber listings compared
+
+## Not done or limited
+- State, county and school bids are added by hand. No approved public feed was found.
+- Prices are public web prices. No supplier has been contacted and no profit is confirmed.
+- Research notes don't update themselves. Recheck them on SAM.gov.
+- Data doesn't sync between devices, by design.
+- Reminders appear only while the site is open.
+- Three request pages (GM8537, W911S227U0308 and W911S227U0307) need their attachments read in full before quoting.
