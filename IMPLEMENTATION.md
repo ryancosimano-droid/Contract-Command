@@ -26,13 +26,17 @@ Updated December 27, 2026. Tick an item only after it has been tested.
 - [x] Browser journeys: full deal, rejected quote, failed negotiation
 
 ## Financial safety policy upgrade
-- [ ] One policy engine, with history and a warning before limits are loosened
-- [ ] Payment protection center, delay response and invoice checks
-- [ ] Payment coaching, messages and answers
-- [ ] Payment structure comparison, financing and factoring
-- [ ] Safety panel and decision on every deal, applied across the site
+- [x] One policy engine, with history and a warning before limits are loosened
+- [x] Payment protection center, delay response and invoice checks
+- [x] Payment coaching, messages and answers
+- [x] Payment structure comparison, financing and factoring
+- [x] Safety panel and decision on every deal, applied across the site
 
 ## Not done or limited
+- With $0 limits, most deals fail. That is the policy working as intended.
+- No financing provider is listed, because no official page confirmed all of its terms.
+- Payment wording still needs a lawyer. The site only records the answers.
+- Reminders show only while the site is open.
 - State, county and school bids are added by hand. No approved public feed was found.
 - Prices are public web prices. No supplier has been contacted and no profit is confirmed.
 - Research notes don't update themselves. Recheck them on SAM.gov.

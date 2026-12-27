@@ -22,7 +22,7 @@ function importRequests(name, text) {
 const backupText = () => { S.lastBackup = C.today(); save(); return JSON.stringify(S, null, 1); };
 function restoreDialog(next) {
   dialog(`<h2>Restore this backup?</h2><p>It has ${plural(next.deals.length, "deal")} and ${plural(next.suppliers.length, "supplier")}. You have ${plural(S.deals.length, "deal")} here now.</p><p><b>Combine</b> adds what's missing and keeps your current version of anything in both. <b>Replace</b> swaps everything. We'll download a copy of your current data first.</p><div class="row"><button type="button" class="btn primary" id="mix">Combine</button><button type="button" class="btn danger" id="swap">Replace</button>${btn("close", "Cancel")}</div>`);
-  const run = f => () => { Docs.save(new Blob([JSON.stringify(S)], { type: "application/json" }), `before-restore-${C.today()}.json`); $("#dialog").close(); undoable("Backup restored", () => { S = f(); sync(); }); };
+  const run = f => () => { Docs.save(new Blob([JSON.stringify(S)], { type: "application/json" }), `before-restore-${C.today()}.json`); $("#dialog").close(); const before = S.prefs; undoable("Backup restored", () => { S = f(); keepPolicy(before); sync(); }); };
   $("#mix").onclick = run(() => C.merge(S, next).state); $("#swap").onclick = run(() => next);
 }
 async function restoreFile(file) {
@@ -70,13 +70,13 @@ Object.assign(Actions, {
   dealMenu(id) { const d = deal(id); dialog(`<h2>${esc(d.title)}</h2><div class="col">${btn("copyDeal", "Make a copy", { id })}${btn("holdDeal", d.stage === "On hold" ? "Take off hold" : "Put on hold", { id })}${btn("passDeal", "Pass on this deal", { id })}${btn("delDeal", "Delete this deal", { id, cls: "danger" })}</div>`); },
   copyDeal: id => { const d = JSON.parse(JSON.stringify(deal(id))); d.id = C.uid(); d.title += " (copy)"; d.log = []; log(d, "Copied from another deal"); S.deals.unshift(d); save(); $("#dialog").close(); to("deals/" + d.id); },
   holdDeal: id => { $("#dialog").close(); const d = deal(id); if (d.stage === "On hold") setStage(d, C.STAGES.includes(d.held) ? d.held : "Initial review"); else { d.held = d.stage; setStage(d, "On hold"); } },
-  passDeal: id => { $("#dialog").close(); setStage(deal(id), "Passed"); },
+  passDeal: id => { $("#dialog").close(); setTimeout(() => ask("Pass on this deal?", "Passing protects your money. The deal is kept under Closed deals, and nothing is sent to anyone.", "Pass on it", () => { const d = deal(id); log(d, `Passed. Money check: ${Safety.decide(d, S).why}`); setStage(d, "Passed"); }, false)); },
   delDeal: id => ask("Delete this deal?", "Its suppliers, notes and records will be removed from this browser. You can undo this for a few seconds.", "Delete deal", () => { to("deals"); remove("Deal deleted", S.deals, id); }),
   addReqLine: id => push(id, "reqs", { text: "", src: "", status: "Unknown", must: true }), delReqLine: (id, x) => remove("Requirement deleted", deal(id).reqs, x),
   addQuote: id => push(id, "quotes", { name: "", step: "Discovered" }), delQuote: (id, x) => remove("Supplier removed", deal(id).quotes, x),
   choose: (id, x) => { const d = deal(id); undoable("Supplier chosen. Their written price and terms were copied to Financials.", () => { d.chosen = x; PRICE_OF(d); d.approved = false; log(d, `Chose ${C.chosen(d).name || "a supplier"}`); }); },
   useQuote: id => undoable("Price updated", () => PRICE_OF(deal(id))),
-  toBook: (id, x) => { const q = deal(id).quotes.find(v => v.id === x); if (supplier(q.book)) return toast("Already in your suppliers"); const s = { ...q, id: C.uid() }; delete s.book; q.book = s.id; S.suppliers.push(s); save(); toast("Saved to your suppliers"); },
+  toBook: (id, x) => { const q = deal(id).quotes.find(v => v.id === x); if (supplier(q.book)) return toast("Already in your suppliers"); const s = { ...q, id: C.uid() }; for (const k of ["book", "agree", "clause", "ext", "plan", "bulk", "cancelBy", "final"]) delete s[k]; /* promises belong to one deal */ q.book = s.id; S.suppliers.push(s); save(); toast("Saved to your suppliers"); },
   fromBook: id => { dialog(`<h2>Add from my suppliers</h2><div class="col">${S.suppliers.map(s => btn("bookPick", esc(s.name || "Unnamed"), { id, x: s.id })).join("")}</div>`); },
   bookPick: (id, x) => { const s = supplier(x); $("#dialog").close(); push(id, "quotes", { ...s, id: C.uid(), book: s.id, unit: "", freight: "", validUntil: "", step: C.QUOTE_STEPS.indexOf(s.step) > 3 ? "Contacted" : s.step || "Discovered", term: "", deposit: "", guarantee: "" }); toast("Added. Get a new quote for this deal."); },
   addSup: () => { const s = { id: C.uid(), name: "", step: "Discovered" }; S.suppliers.push(s); save(); to("suppliers/" + s.id); }, delSup: id => ask("Delete this supplier?", "Deals that already use it keep their own copy.", "Delete supplier", () => { to("suppliers"); remove("Supplier deleted", S.suppliers, id); }),
@@ -97,7 +97,7 @@ Object.assign(Actions, {
 addEventListener("change", e => {
   const t = e.target; if (t.dataset.stage) return tryStage(deal(t.dataset.stage), t.value);
   if (t.dataset.due) { const d = deal(t.dataset.due), v = $("#due-t").value; d.due = v ? v + ":00" + $("#due-z").value : ""; d.approved = false; save(); if (t.tagName === "SELECT") later(30); return; }
-  if (t.dataset.stress) { const k = t.dataset.stress; S.prefs.stress = t.checked ? [...new Set([...S.prefs.stress, k])] : S.prefs.stress.filter(x => x !== k); return save(); }
+  if (t.dataset.stress) { const k = t.dataset.stress; return changePolicy("stress", t.checked ? [...new Set([...S.prefs.stress, k])] : S.prefs.stress.filter(x => x !== k)); }
   if (t.id === "restore" && t.files[0]) { restoreFile(t.files[0]); t.value = ""; }
   if (t.id === "importReq" && t.files[0]) { const f = t.files[0]; t.value = ""; if (f.size > 1.5e7) return toast("That file is too large. Try a smaller export."); f.text().then(x => importRequests(f.name, x)).catch(err => toast("The file couldn't be imported. " + (err instanceof SyntaxError ? "It isn't valid JSON." : err.message))); }
 });

@@ -23,7 +23,7 @@ test("limits: prepay, deposits, guarantees and borrowing", () => {
   d = base(); d.cash.deposit = "2000"; eq.equal(C.cash(d).need, 200000); eq.equal(C.funding(d).color, "red");
   d = base(); d.cash.guarantee = "yes"; d.cash.guaranteeAmt = "8000"; eq.equal(C.funding(d).color, "red");
   d = base(); d.cash.term = "prepay"; d.cash.financing = "8000"; eq.equal(C.cash(d).unfunded, 800000, "unapproved financing doesn't count");
-  d.cash.financeOk = true; eq.equal(C.cash(d).unfunded, 0); eq.equal(C.funding(d).color, "red", "borrowing is above the $0 limit");
+  d.cash.financeOk = true; eq.equal(C.cash(d).unfunded, 800000, "a ticked box isn't an approval"); d.fin = { kind: "po", pg: "no", coll: "no", recourse: "no", type: "credit", src: "Letter" }; eq.equal(C.cash(d).unfunded, 0); eq.equal(C.funding(d).color, "red", "borrowing is above the $0 limit");
   eq.equal(C.funding(d, { ...C.PREFS, maxBorrow: "9000" }).color, "yellow");
   d = base(); d.cash.term = "cod"; d.cash.delivered = "2027-01-08"; eq.equal(C.cash(d).supplierDue, "2027-01-08"); eq.equal(C.cash(d).need, 800000);
   d = base(); d.cash.term = "contingent"; d.cash.contDays = "10"; eq.equal(C.cash(d, { gov: 60 }).need, 0);
@@ -54,7 +54,7 @@ test("score needs evidence, and blockers override it", () => {
 });
 test("old backups upgrade without losing anything", () => {
   const old = { deals: [{ id: "scrubber", t: 'Ride-on "40"', stage: "Checking", qty: "1", cost: "9000", ship: "600", other: "5", price: "12000", supplier: "Acme", hold: "2027-03-01", pay: "upfront", notes: "hello", due: "2027-01-07T17:00:00-08:00", lead: "1".repeat(32) }, { id: "mine1", t: "Mine", stage: "Won", pay: "later" }], set: { sam: true, name: "Pat" } };
-  const s = C.load(old), d = s.deals[0]; eq.equal(s.schema, 3); eq.equal(d.practice, true); eq.equal(s.deals[1].practice, false); eq.equal(s.deals[1].stage, "Award received");
+  const s = C.load(old), d = s.deals[0]; eq.equal(s.schema, 4); eq.equal(d.practice, true); eq.equal(s.deals[1].practice, false); eq.equal(s.deals[1].stage, "Award received");
   eq.equal(C.pricing(d.price).profit, 1200000 - 960500); eq.equal(d.cash.term, "prepay"); eq.equal(d.quotes[0].name, "Acme"); eq.equal(d.quotes[0].validUntil, "2027-03-01"); eq.equal(d.notes, "hello");
   eq.equal(s.roadmap.sam.status, "done"); eq.equal(s.profile.name, "Pat"); eq.deepEqual(C.load(JSON.parse(JSON.stringify(s))), s);
 });

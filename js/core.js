@@ -1,7 +1,7 @@
 /* Pure logic: money, dates, pricing, cash flow, scoring and saved-data upgrades. No page code. */
 (function (root, make) { const m = make(); if (typeof module === "object" && module.exports) module.exports = m; else root.Core = m; })(this, function () {
 "use strict";
-const SCHEMA = 3;
+const SCHEMA = 4;
 const DAY = 864e5;
 
 // ---- Money is kept in whole cents. null means "unknown", which is never treated as zero. ----
@@ -65,7 +65,8 @@ const TERMS = { "": "Not known yet", prepay: "Pay before shipping", cod: "Pay on
   milestone: "Milestone payments", contingent: "After the government pays, in writing", pofin: "Purchase order financing", factoring: "Invoice factoring", otherterm: "Other written terms" };
 const NET = { net15: 15, net30: 30, net45: 45, net60: 60, net90: 90 };
 const netDays = c => c?.term === "netx" ? number(c.netDays) : NET[c?.term] ?? null;
-const PREFS = { strict: true, maxFunding: "0", maxDeposit: "0", maxGuarantee: "0", maxCard: "0", maxBorrow: "0", maxPreAward: "0", maxCancelFee: "0", maxExposure: "0", minNet: "90", buffer: "30", minMargin: "15", minProfit: "250", stress: ["gov15", "gov30", "deliver14", "freight2", "price"] };
+const PREFS = { strict: true, maxFunding: "0", maxDeposit: "0", maxGuarantee: "0", maxCard: "0", maxBorrow: "0", maxPreAward: "0", maxCancelFee: "0", maxExposure: "0", maxUnfunded: "0", maxCollateral: "0", minNet: "90", buffer: "30", minMargin: "15", minProfit: "250", alertDays: "14, 7, 3, 1", stress: ["gov15", "gov30", "gov60", "gov90", "dispute", "never", "govreject", "cancel", "deliver14", "freight2", "price"] };
+const V3_STRESS = "gov15,gov30,deliver14,freight2,price"; // the earlier default test list
 const OLD_PREFS = { minNet: "60", buffer: "15", stress: "gov15,deliver14,freight" }; // earlier defaults, tightened on upgrade unless the user changed them
 
 // ---- Evidence: how strongly a fact is supported ----
@@ -75,7 +76,7 @@ const STRONG = ["written", "quote", "credit", "agreement", "solicitation", "amen
 const FACTS = {
   price: ["Supplier price", ["quote", "agreement"], "suppliers", d => d.price?.unit, 1], freight: ["Freight cost", SUPPLIER, "suppliers", d => d.price?.freight, 1], valid: ["How long the price is good for", SUPPLIER, "suppliers", d => chosen(d)?.validUntil, 1],
   stock: ["Stock or production", SUPPLIER, "suppliers", d => d.facts?.product, 1], delivery: ["Delivery date", SUPPLIER, "suppliers", d => d.cash?.delivered, 1], terms: ["Payment terms", ["written", "quote", "agreement", "credit"], "financials", d => [d.cash?.term, d.cash?.netDays, d.cash?.start].join("|"), 1],
-  credit: ["Approved credit for your business", ["credit", "agreement"], "financials", d => d.price?.unit + "|" + d.price?.qty, 1], deposit: ["Deposit", SUPPLIER, "financials", d => d.cash?.deposit, 1], guarantee: ["Personal guarantee", ["written", "quote", "agreement", "credit"], "financials", d => d.cash?.guarantee, 1],
+  credit: ["Approved credit for your business", ["credit", "agreement"], "financials", d => d.price?.unit + "|" + d.price?.qty + "|" + (d.cash?.creditLimit || ""), 1], deposit: ["Deposit", SUPPLIER, "financials", d => d.cash?.deposit, 1], guarantee: ["Personal guarantee and collateral", ["written", "quote", "agreement", "credit"], "financials", d => (d.cash?.guarantee || "") + "|" + (d.cash?.hasCollateral || ""), 1],
   legit: ["The supplier is a real business", ["written", "quote", "agreement", "pro", "completed"], "suppliers", d => chosen(d)?.name, 1], govpay: ["Government payment terms", ["solicitation", "amendment", "award"], "financials", d => d.cash?.govNet || "30"], source: ["The request is genuine and current", ["solicitation", "amendment"], "requirements", d => d.opp + "|" + d.due],
   docs: ["Every government document has been read", ["solicitation", "amendment"], "documents", d => (d.files || []).map(f => f.name + f.status).join("|")], legal: ["A professional reviewed the contract terms", ["pro"], "compliance", d => d.sol + "|" + d.facts?.kind],
   award: ["The award is real", ["award"], "award", d => d.award?.number], reconfirm: ["Supplier reconfirmed price, stock and terms after the award", SUPPLIER, "suppliers", d => [d.price?.unit, d.award?.qty, d.award?.deliverBy].join("|"), 1] };
@@ -135,16 +136,37 @@ const GAPS = [
   ["damage", "Freight damage", "You usually carry the risk until the government receives the goods.", "ship with you responsible for loss or damage until delivery is signed for"], ["late", "Late delivery", "Meet the delivery date, or the government may end the contract.", "commit to a delivery date in writing and tell me at once about any delay"], ["reject", "Government rejects the goods", "Correct or replace rejected goods.", "accept the return and refund or replace goods the government rejects for not matching the agreed specification"],
   ["replace", "Replacement needed", "Supply a replacement quickly.", "send replacements within an agreed number of days at your cost"], ["nonperform", "Supplier doesn't perform", "You still owe the government the delivery.", "refund anything paid and cover the agreed price if you can't deliver"], ["warranty", "Warranty claim", "Honor the warranty the contract asks for.", "pass the full manufacturer warranty through to the end customer in writing"],
   ["returnship", "Return shipping", "Remove rejected goods.", "pay return freight when goods don't match the specification"], ["cancel", "Government cancels", "Stop work. You're usually paid only for part of the work and reasonable charges.", "let me cancel without a fee before shipping if the government cancels its order"], ["paylate", "Government pays late", "You can't stop owing your supplier.", "give me written terms that allow for a late government payment"], ["priceup", "Supplier price increase", "Your government price normally stays fixed.", "hold the price in writing until the order is placed"]];
+// ---- Payment clauses: does the supplier's right to payment really depend on the government paying? ----
+const CLAUSES = [["accept", "Does the supplier accept payment after the government pays?", "yes"], ["written", "Is that written in the agreement?", "yes"], ["condition", "Does it say you owe nothing unless the government pays, not just when?", "yes"], ["never", "Does it say what happens if the government never pays?", "yes"], ["late", "Does it cover late payment?", "yes"], ["partial", "Does it cover partial payment?", "yes"], ["dispute", "Does it cover a disputed invoice?", "yes"], ["reject", "Does it cover rejected goods?", "yes"], ["cancel", "Does it cover the government canceling?", "yes"], ["nonperform", "Does it cover the supplier failing to deliver?", "yes"], ["outside", "Is there a final date you must pay by, no matter what?", "no"], ["charges", "Can interest or other charges be added?", "no"], ["pg", "Is there a personal guarantee?", "no"], ["conflict", "Do the supplier's standard terms say something different?", "no"], ["legal", "Has a lawyer checked the wording?", "yes"]];
+const signed = x => x?.type === "agreement" && !!String(x?.src || "").trim();
+/** "When we're paid" only sets timing. Only a signed condition removes the debt. */
+function contingency(d) {
+  const a = chosen(d)?.clause || {}, on = k => a[k] === CLAUSES.find(c => c[0] === k)[2], proof = signed(a), need = ["accept", "written", "condition", "never", "outside", "pg", "conflict"], bad = need.find(k => a[k] && !on(k)), open = need.filter(k => !a[k]);
+  const real = proof && need.every(on), why = real ? "" : a.condition === "no" ? "The wording only says when you pay. You'd still owe the bill if the government never pays." : a.outside === "yes" ? "There's a final payment date, so you'd still owe the bill." : bad ? `One answer works against you: ${CLAUSES.find(c => c[0] === bad)[1]}` : !proof ? "There is no signed agreement on record." : `${open.length} key questions about the wording have no answer.`;
+  return { real, why, late: real && on("late"), reviewed: a.legal === "yes" && !!String(a.legalSrc || "").trim(), answered: CLAUSES.filter(c => a[c[0]]).length, open: CLAUSES.filter(c => !a[c[0]]).map(c => c[1]), bad: CLAUSES.filter(c => a[c[0]] && a[c[0]] !== c[2]).map(c => c[0]) };
+}
+/** Only an extension the supplier must give, in writing, counts. */
+function extension(d) {
+  const e = chosen(d)?.ext || {}, days = number(e.days) || 0, backed = SUPPLIER.includes(e.type) && !!String(e.src || "").trim(), firm = e.kind === "auto" || (e.kind === "conditional" && !!String(e.cond || "").trim() && e.met === "yes");
+  return { confirmed: firm && backed && days > 0, days, kind: e.kind || "", why: !e.kind ? "No extension recorded." : e.kind === "discretionary" ? "The supplier can refuse, so it doesn't count." : e.kind === "request" ? "You can only ask, so it doesn't count." : !days ? "The number of days is missing." : !backed ? "It has no written proof." : firm ? "" : "List the conditions, and confirm you can meet them." };
+}
+/** Financing counts only when it's approved in writing and doesn't make you personally responsible. */
+function finance(d) {
+  const f = d.fin || {}, problems = []; if (!f.kind) return { approved: false, answered: false, problems: ["No financing is recorded."] };
+  if (f.pg !== "no") problems.push(f.pg === "yes" ? "It needs a personal guarantee." : "It isn't known whether it needs a personal guarantee."); if (f.coll !== "no") problems.push(f.coll === "yes" ? "It needs personal collateral." : "It isn't known whether it needs collateral."); if (f.recourse !== "no") problems.push(f.recourse === "yes" ? "You must pay it back if the government doesn't pay." : "It isn't known whether you must pay it back."); if (!["credit", "agreement"].includes(f.type) || !String(f.src || "").trim()) problems.push("There is no written approval. An ad or estimate isn't funding.");
+  return { approved: !problems.length, answered: f.pg === "yes" || f.coll === "yes" || f.recourse === "yes", problems };
+}
+const shield = s => s?.profile?.registered === "yes" && !!String(s.profile.regProof || "").trim() && ["llc", "corp"].includes(s.profile.entity);
 /** True when a problem is covered by the chosen supplier, or by another written protection such as insurance. */
 const protectedBy = (d, k) => { const g = d.gaps?.[k] || {}; return ((g.who === "supplier" && SUPPLIER.includes(g.type)) || (g.who === "other" && ["written", "agreement", "pro", "solicitation", "award"].includes(g.type))) && !!String(g.src || "").trim() && (g.sup || "") === (d.chosen || ""); };
-const COVER = { price: "priceup", price20: "priceup", cancel: "nonperform", govreject: "reject", damage: "damage", noreturn: "returnship", terminated: "cancel", change: "cancel", gov60: "paylate", gov90: "paylate", gov30: "paylate", gov15: "paylate", dispute: "paylate" };
+const COVER = { price: "priceup", price20: "priceup", cancel: "nonperform", govreject: "reject", damage: "damage", noreturn: "returnship", terminated: "cancel", change: "cancel" };
 const FIXES = { gov: "Ask for longer terms, or terms that start when the government pays.", deliver14: "Ask for payment terms that start on delivery.", reject: "Learn the invoice rules before you win, and send the invoice the same day.", freight: "Get freight in the written quote.", freight2: "Get freight in the written quote.", multi: "Lock the price and freight, and ask for longer terms.", credit: "Get the payment terms in a signed agreement.", never: "Only terms that make payment depend on the government paying you remove this risk." };
 const STRESS = {
   gov15: "Government pays 15 days late", gov30: "Government pays 30 days late", gov60: "Government pays 60 days late", gov90: "Government pays 90 days late", dispute: "Government disputes the payment for 120 days", never: "Government payment never arrives", deliver14: "Delivery is 14 days late",
   reject: "Invoice is rejected, adding 21 days", price: "Supplier raises the price 10%", price20: "Supplier raises the price 20%", freight: "Freight costs $500 more", freight2: "Freight costs double", credit: "Supplier withdraws credit and wants payment on shipping", cancel: "Supplier cancels, and a new one costs 20% more", govreject: "Government rejects the goods and they are replaced", damage: "Goods arrive damaged and are replaced once", noreturn: "Goods are rejected and the supplier refuses a return", terminated: "Government ends the contract after you order", change: "Government changes what it needs", multi: "Price up 10%, freight doubled and payment 60 days late" };
 
 function cash(deal, opt = {}) {
-  const p = pricing(deal.price || {}), c = deal.cash || {}, waits = opt.unpaid && (opt.term || c.term) === "contingent", unknown = [...p.missing], ev = [];
+  const p = pricing(deal.price || {}), c = deal.cash || {}, waits = opt.unpaid && (opt.term || c.term) === "contingent" && (opt.assume?.real || (!opt.assume && contingency(deal).real)), unknown = [...p.missing], ev = [];
   const bump = (d, n) => n ? addDays(d, n) : d;
   if (!p.price) unknown.push("your quote price");
   const term = opt.term || c.term || "", days = opt.term ? NET[term] ?? null : netDays(c), slip = opt.deliver || 0;
@@ -153,10 +175,10 @@ function cash(deal, opt = {}) {
   let accepted = isDay(c.accepted) ? bump(c.accepted, slip) : isDay(delivered) ? addDays(delivered, number(c.inspect) ?? 7) : "";
   let invoiced = isDay(c.invoiced) ? bump(c.invoiced, slip) : accepted;
   if (opt.reinvoice) invoiced = addDays(invoiced, opt.reinvoice);
-  const govNet = number(c.govNet) ?? 30;
+  const typed = number(c.govNet) ?? 30, govNet = proven(deal, "govpay") ? typed : Math.max(typed, 30); // a shorter time counts only with proof, so a 15-day goal never does
   const contractDue = addDays(later(accepted, invoiced), govNet);
   // A date typed in by the user wins, then the same delays are added to it.
-  const base = isDay(c.govPaid) ? addDays(c.govPaid, slip + (opt.reinvoice || 0)) : contractDue;
+  const guess = isDay(c.govPaid) ? addDays(c.govPaid, slip + (opt.reinvoice || 0)) : "", base = guess && contractDue ? later(guess, contractDue) : guess || contractDue; // an early guess never helps
   const govPaid = bump(base, opt.gov || 0);
   if (!govPaid) unknown.push("delivery or acceptance date");
   const frt = cents((deal.price || {}).freight) || 0, extra = (opt.extra || 0) + (opt.freightX ? frt : 0), supplierCost = p.product === null ? null : Math.round(p.product * (1 + (opt.costUp || 0) / 100));
@@ -169,14 +191,16 @@ function cash(deal, opt = {}) {
   if (term === "prepay") supplierDue = order;
   else if (term === "cod") supplierDue = delivered;
   else if (days !== null) supplierDue = addDays(termStart, days);
-  else if (term === "contingent") supplierDue = addDays(govPaid, number(c.contDays) ?? 0);
+  else if (term === "contingent") supplierDue = addDays(govPaid, number(c.contDays) ?? 3);
   else if (term) supplierDue = c.due || "";
+  const clause = chosen(deal)?.clause || {}; if (term === "contingent" && !opt.assume && clause.outside === "yes" && isDay(clause.outsideDate) && supplierDue > clause.outsideDate) supplierDue = clause.outsideDate; // a final date beats "after we're paid"
+  const more = opt.unpaid || term === "contingent" ? 0 : opt.assume ? opt.assume.ext || 0 : extension(deal).confirmed ? extension(deal).days : 0; if (more && supplierDue && (opt.gov || opt.reinvoice)) supplierDue = addDays(supplierDue, more);
   if (term && !supplierDue) unknown.push(term === "prepay" ? "order date" : term === "cod" ? "delivery date" : term === "netx" && days === null ? "the number of net days" : days !== null ? "the date the supplier's payment clock starts" : "supplier payment date");
   if (deposit && !isDay(order)) unknown.push("deposit date");
   const known = !unknown.length;
   let need = null, unfunded = null, approved = 0, lowest = "";
   if (known) {
-    const rest = p.total - p.product - p.payFee + extra;
+    const rest = p.total - p.product - p.payFee + extra - (waits && !isDay(c.freightDue) ? frt + (opt.freightX ? frt : 0) : 0); // freight billed by the supplier waits too; freight billed separately doesn't
     if (deposit) ev.push([order, -Math.min(deposit, supplierCost), "Deposit to supplier"]);
     if (supplierCost - deposit > 0 && !waits) ev.push([supplierDue, -(supplierCost - deposit), "Pay supplier"]);
     const restDate = isDay(c.freightDue) ? c.freightDue : supplierDue;
@@ -187,13 +211,13 @@ function cash(deal, opt = {}) {
     let run = 0, low = 0;
     for (const e of ev) { run += e[1]; e.push(run); if (run < low) { low = run; lowest = e[0]; } if (e[0] <= govPaid && run < 0 && !lowest) lowest = e[0]; }
     need = low ? -low : 0;
-    approved = c.financeOk ? cents(c.financing) || 0 : 0; unfunded = Math.max(0, need - approved - (cents(c.bizFunds) || 0));
+    approved = c.financeOk && finance(deal).approved && !(opt.unpaid && deal.fin.never !== "yes") && !(opt.disputed && deal.fin.dispute !== "yes") ? cents(c.financing) || 0 : 0; unfunded = Math.max(0, need - approved - (cents(c.bizFunds) || 0));
   }
   return { known, unknown: [...new Set(unknown)], events: ev, need, unfunded, lowest, supplierDue, termStart, delivered, accepted, invoiced, contractDue, govPaid,
     buffer: supplierDue && govPaid ? diffDays(govPaid, supplierDue) : null, obligation: supplierCost === null ? null : supplierCost + (isDay(c.freightDue) ? 0 : frt + (opt.freightX ? frt : 0)), approved, bizFunds: cents(c.bizFunds) || 0, deposit, depositKnown: depositSet !== null || term === "prepay" || term === "contingent",
     guarantee: c.guarantee === "none" ? 0 : cents(c.guaranteeAmt) !== null && c.guarantee === "yes" ? cents(c.guaranteeAmt) : null, borrowed: need === null ? null : Math.min(need, approved), documented: proven(deal, "terms"), pricing: p };
 }
-const STRESS_OPT = d => ({ gov15: { gov: 15 }, gov30: { gov: 30 }, gov60: { gov: 60 }, gov90: { gov: 90 }, dispute: { gov: 120 }, never: { unpaid: true }, deliver14: { deliver: 14 }, reject: { reinvoice: 21 }, price: { costUp: 10 }, price20: { costUp: 20 }, freight: { extra: 50000 }, freight2: { freightX: true }, credit: { term: "prepay" }, cancel: { costUp: 20, deliver: 14 }, govreject: { replace: !protectedBy(d, "reject"), deliver: 30 }, damage: { replace: !protectedBy(d, "damage"), deliver: 30 }, noreturn: { unpaid: true }, terminated: { unpaid: true }, change: {}, multi: { costUp: 10, freightX: true, gov: 60 } });
+const STRESS_OPT = d => ({ gov15: { gov: 15 }, gov30: { gov: 30 }, gov60: { gov: 60 }, gov90: { gov: 90 }, dispute: { gov: 120, disputed: true }, never: { unpaid: true }, deliver14: { deliver: 14 }, reject: { reinvoice: 21 }, price: { costUp: 10 }, price20: { costUp: 20 }, freight: { extra: 50000 }, freight2: { freightX: true }, credit: { term: "prepay" }, cancel: { costUp: 20, deliver: 14 }, govreject: { replace: !protectedBy(d, "reject"), deliver: 30, disputed: true }, damage: { replace: !protectedBy(d, "damage"), deliver: 30 }, noreturn: { unpaid: true }, terminated: { unpaid: true }, change: {}, multi: { costUp: 10, freightX: true, gov: 60 } });
 const UNSURE = ["dispute", "never", "noreturn", "terminated", "change", "govreject", "damage", "cancel"]; // extra costs that can't be modeled
 const stress = deal => Object.entries(STRESS_OPT(deal)).map(([k, o]) => {
   const covered = k === "credit" ? proven(deal, "terms") && deal.ev.terms.type === "agreement" : !!COVER[k] && protectedBy(deal, COVER[k]), r = cash(deal, o), p = r.pricing, known = r.known, out = known ? -r.events.filter(e => e[1] < 0).reduce((a, e) => a + e[1], 0) : null;
@@ -296,9 +320,9 @@ function blockers(deal, state, f = funding(deal, { ...PREFS, ...state.prefs }), 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const str = (v, n = 4000) => v === null || v === undefined || typeof v === "object" ? "" : String(v).slice(0, n);
 const ID = /^[\w-]{1,60}$/;
-const blank = () => ({ schema: SCHEMA, deals: [], suppliers: [], prefs: { ...PREFS, stress: [...PREFS.stress] }, roadmap: {}, learn: {}, seen: {}, watch: [], searches: [], imported: [], log: [], sim: [], profile: { name: "", business: "", state: "", entity: "", registered: "", regProof: "", phone: "", email: "" }, beginner: true, theme: "auto", lastBackup: "", upgraded: "" });
+const blank = () => ({ schema: SCHEMA, deals: [], suppliers: [], prefs: { ...PREFS, stress: [...PREFS.stress] }, roadmap: {}, learn: {}, seen: {}, watch: [], searches: [], imported: [], log: [], sim: [], lenders: [], policyLog: [], profile: { name: "", business: "", state: "", entity: "", registered: "", regProof: "", phone: "", email: "" }, beginner: true, theme: "auto", lastBackup: "", upgraded: "" });
 function newDeal(o = {}) {
-  return { id: uid(), title: "", sol: "", opp: "", practice: false, stage: "Discovered", due: "", url: "", agency: "", setaside: "", facts: {}, reqs: [], quotes: [], chosen: "", price: {}, cash: {}, comp: {}, tasks: [], comms: [], docs: [], award: {}, ship: {}, ev: {}, gaps: {}, files: [], drafts: {}, close: {}, flow: {}, sent: {}, log: [], notes: "", fp: "", amended: false, canceled: false, created: today(), ...o };
+  return { id: uid(), title: "", sol: "", opp: "", practice: false, stage: "Discovered", due: "", url: "", agency: "", setaside: "", facts: {}, reqs: [], quotes: [], chosen: "", price: {}, cash: {}, comp: {}, tasks: [], comms: [], docs: [], award: {}, ship: {}, ev: {}, gaps: {}, files: [], drafts: {}, close: {}, flow: {}, sent: {}, fin: {}, pay: {}, inv: {}, delay: {}, log: [], notes: "", fp: "", amended: false, canceled: false, created: today(), ...o };
 }
 const V1_STAGE = { Checking: "Initial review", "Supplier confirmed": "Supplier quote received", "Quoted to government": "Submitted", Won: "Award received", Delivered: "Delivered", Paid: "Government payment received", Passed: "Passed" };
 const V1_TERM = { upfront: "prepay", later: "otherterm", finance: "pofin" };
@@ -342,18 +366,19 @@ function load(raw) {
   s.schema = SCHEMA;
   s.prefs = { ...PREFS, ...s.prefs }; if (!Array.isArray(s.prefs.stress)) s.prefs.stress = [...PREFS.stress];
   if (raw.schema < 3) { const o = t.prefs || {}; if (!o.minNet || o.minNet === OLD_PREFS.minNet) s.prefs.minNet = PREFS.minNet; if (!o.buffer || o.buffer === OLD_PREFS.buffer) s.prefs.buffer = PREFS.buffer; if (!Array.isArray(o.stress) || o.stress.join() === OLD_PREFS.stress) s.prefs.stress = [...PREFS.stress]; }
+  if (raw.schema === 3 && s.prefs.stress.join() === V3_STRESS) s.prefs.stress = [...PREFS.stress];
   s.profile = { ...blank().profile, ...s.profile };
   const ids = new Set();
   const list = (a, fix) => (a || []).filter(x => plain(x) && ID.test(x.id) && !ids.has(x.id) && ids.add(x.id)).map(fix || (x => x));
   s.deals = list(s.deals, d => {
     const n = { ...newDeal(), ...d };
     for (const k of ["reqs", "quotes", "tasks", "comms", "docs", "files", "log"]) n[k] = Array.isArray(n[k]) ? n[k].filter(plain).map(x => ID.test(x.id || "") ? x : { ...x, id: uid() }) : [];
-    for (const k of ["facts", "price", "cash", "comp", "award", "ship", "ev", "gaps", "drafts", "close", "flow", "sent"]) if (!plain(n[k])) n[k] = {};
+    for (const k of ["facts", "price", "cash", "comp", "award", "ship", "ev", "gaps", "drafts", "close", "flow", "sent", "fin", "pay", "inv", "delay"]) if (!plain(n[k])) n[k] = {};
     if (!STAGES.includes(n.stage) && !SIDE.includes(n.stage)) n.stage = "Discovered";
     if (n.url && !/^https?:\/\//i.test(n.url)) n.url = "";
     return n;
   });
-  ids.clear(); s.suppliers = list(s.suppliers);
+  ids.clear(); s.suppliers = list(s.suppliers); ids.clear(); s.lenders = list(s.lenders); s.policyLog = s.policyLog.filter(plain);
   s.imported = (s.imported || []).filter(plain).filter(x => ID.test(x.id || ""));
   return s;
 }
@@ -382,5 +407,5 @@ function totals(deals) {
 /** Stops a cell being run as a formula when a file is opened in a spreadsheet. */
 const safeCell = v => { const s = String(v ?? ""); return /^[=+\-@\t\r]/.test(s) && !/^-?\$?[\d,.]+%?$/.test(s) ? "'" + s : s; };
 
-return { AGREE, agreement, costIfLost, GAPS, netDays, EVIDENCE, STRONG, SUPPLIER, FACTS, snap, proof, proven, reqOk, ruleOk, protectedBy, SCHEMA, COSTS, TERMS, NET, PREFS, STRESS, FACTORS, QUOTE_STEPS, STAGES, SIDE, CLOSED, CORE_RULES, cents, number, money, isDay, addDays, diffDays, today, deadline, daysLeft, pricing, cash, stress, funding, score, blockers, stageNo, chosen, uid, blank, newDeal, load, merge, totals, safeCell, tidy };
+return { CLAUSES, contingency, extension, finance, shield, AGREE, agreement, costIfLost, GAPS, netDays, EVIDENCE, STRONG, SUPPLIER, FACTS, snap, proof, proven, reqOk, ruleOk, protectedBy, SCHEMA, COSTS, TERMS, NET, PREFS, STRESS, FACTORS, QUOTE_STEPS, STAGES, SIDE, CLOSED, CORE_RULES, cents, number, money, isDay, addDays, diffDays, today, deadline, daysLeft, pricing, cash, stress, funding, score, blockers, stageNo, chosen, uid, blank, newDeal, load, merge, totals, safeCell, tidy };
 });

@@ -1,5 +1,5 @@
 /* Deal workflow, next actions, risk and decision reviews. Pure logic with fixed rules. Nothing here is AI. */
-(function (root, make) { const m = make(typeof module === "object" && module.exports ? require("./core.js") : root.Core); if (typeof module === "object" && module.exports) module.exports = m; else root.Flow = m; })(this, function (C) {
+(function (root, make) { const node = typeof module === "object" && module.exports, m = make(node ? require("./core.js") : root.Core, node ? require("./safety.js") : root.Safety); if (node) module.exports = m; else root.Flow = m; })(this, function (C, Safety) {
 "use strict";
 const has = v => String(v ?? "").trim() !== "", at = (d, s) => C.stageNo(d.stage) >= C.stageNo(s), lost = d => ["Lost", "Passed", "Expired", "Canceled"].includes(d.stage);
 const say = d => C.isDay(d) ? new Date(d + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "an unknown date";
@@ -28,7 +28,7 @@ function cadence(d, q, now = C.today()) {
 }
 
 // ---- Who carries the loss ----
-const bizReal = s => s?.profile?.registered === "yes" && has(s.profile.regProof), shield = s => bizReal(s) && ["llc", "corp"].includes(s.profile.entity);
+const bizReal = s => s?.profile?.registered === "yes" && has(s.profile.regProof), shield = C.shield;
 /** Splits every stress test into money you could owe personally and money the business could owe. */
 function exposure(d, s) {
   const r = C.cash(d), personal = !shield(s) || r.guarantee === null || r.guarantee > 0, tests = C.stress(d).map(t => { const gap = !t.known ? null : t.covered ? 0 : t.need; return { ...t, personal: gap === null ? null : personal ? gap : Math.min(gap, r.guarantee || 0), business: gap === null ? null : personal ? 0 : gap }; });
@@ -108,6 +108,7 @@ function checks(d, s) {
   const nogap = C.GAPS.filter(g => !C.protectedBy(d, g[0])).length, st = f.tests.filter(t => (P.stress || []).includes(t.key) && !t.covered && (t.need === null || t.need > (C.cents(P.maxFunding) || 0)));
   add("stress", "The money still works when things go wrong", f.color === "gray" ? "open" : f.color === "red" || st.length ? "terms" : P.strict && nogap ? "open" : "ok", f.color === "gray" ? "Costs, terms or dates are missing." : f.color === "red" ? f.why[0] : st.length ? `${st[0].label}: you'd need ${C.money(st[0].need)}.` : P.strict && nogap ? `${n(nogap, "problem has", "problems have")} no written protection.` : "The tests you chose stay within your limits.", "risk");
   const ml = C.cents(P.maxExposure) || 0, g = r.guarantee; add("personal", "Your personal exposure is within your limit", g !== null && g > (C.cents(P.maxGuarantee) || 0) ? "terms" : x.personal === null || g === null ? "open" : P.strict && x.personal > ml ? "terms" : "ok", g !== null && g > (C.cents(P.maxGuarantee) || 0) ? `A ${C.money(g)} personal guarantee is above your limit.` : g === null ? "It isn't known whether a personal guarantee is required." : x.personal === null ? "It can't be worked out yet." : x.personal > ml ? `You could owe ${C.money(x.personal)} yourself. ${x.who}` : "No personal exposure was found in the tests. " + x.who, "risk");
+  const sf = Safety.decide(d, s); add("safety", "Your financial safety policy", sf.ok ? "ok" : sf.k === "pro" ? "pro" : sf.fails.length ? "terms" : "open", sf.why, "risk/payments");
   add("forms", "Your quote package is complete", d.approved ? "ok" : "open", d.approved ? "You finished the final check." : "Finish the final check on the Documents tab.", "documents");
   return out;
 }
@@ -125,5 +126,5 @@ function orderReview(d, s) {
   return { list, ...r, rec: map[r.rec], bound, ok: list.filter(c => c.state === "ok").length, urgent: bound && r.why.length ? ["Don't ignore the contract. A warning here doesn't cancel what you owe.", "Call your backup supplier today and ask for a written quote.", "Tell the contracting officer in writing before a deadline is missed. Say what is wrong and when you'll know more.", "Ask for any change or extension in writing. Only the contracting officer can approve one.", "Call your APEX Accelerator or a lawyer today."] : [] };
 }
 
-return { has, say, n, at, lost, addBiz, back, dates, cadence, bizReal, shield, exposure, conflicts, maxPrice, FILES, FILE_STATUS, files, coverage, KINDS, BIND, BIND_SRC, SENT, snapshot, compare, REC, checks, submitReview, orderReview, otherCredit };
+return { safety: Safety, has, say, n, at, lost, addBiz, back, dates, cadence, bizReal, shield, exposure, conflicts, maxPrice, FILES, FILE_STATUS, files, coverage, KINDS, BIND, BIND_SRC, SENT, snapshot, compare, REC, checks, submitReview, orderReview, otherCredit };
 });

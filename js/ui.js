@@ -65,7 +65,7 @@ const table = (head, rows, cls = "") => `<div class="scroll" tabindex="0"><table
 const empty = (title, text, action = "") => `<div class="empty"><h3>${title}</h3><p>${text}</p>${action}</div>`;
 const list = (rows, cls = "") => `<dl class="facts ${cls}">${rows.filter(Boolean).map(([k, v, t]) => `<div><dt>${k}${t ? what(t) : ""}</dt><dd>${v}</dd></div>`).join("")}</dl>`;
 const COLOR = { green: "green", yellow: "amber", red: "red", gray: "gray" };
-const fundTag = d => { const f = C.funding(d, S.prefs); return tag(f.label, COLOR[f.color]); };
+const fundTag = d => safeTag(d); // one decision everywhere
 const guideHidden = p => S.learn["hide_" + p] ?? innerWidth < 900;
 function guide(page) {
   const g = Learn.GUIDES[page]; if (!S.beginner || !g) return "";
@@ -77,7 +77,7 @@ const head = (title, sub, actions = "", crumbs = "") => `${crumbs ? `<nav class=
 let toastT;
 function toast(text, undo) { const t = $("#toast"); t.innerHTML = `<span>${esc(text)}</span>${undo ? '<button type="button">Undo</button>' : ""}`; t.hidden = false; if (undo) $("button", t).onclick = () => { undo(); t.hidden = true; }; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, undo ? 9000 : 4500); }
 /** Runs a change that can be undone. */
-function undoable(text, fn) { const before = JSON.stringify(S); fn(); save(); render(); toast(text, () => { S = C.load(JSON.parse(before)); save(); render(); }); }
+function undoable(text, fn) { const before = JSON.stringify(S); fn(); save(); render(); toast(text, () => { const now = S.prefs, hist = S.policyLog; S = C.load(JSON.parse(before)); S.prefs = Safety.strictest(now, S.prefs); S.policyLog = hist; save(); render(); }); } // undo never brings back weaker limits
 function dialog(html, onclose) { const d = $("#dialog"); d.innerHTML = `<button type="button" class="close" data-act="close" aria-label="Close">${icon("x")}</button>${html}`; d.onclose = () => { d.innerHTML = ""; onclose && onclose(d.returnValue); d.returnValue = ""; }; if (!d.open) d.showModal(); d.scrollTop = 0; const h = $("h2", d); h && (h.tabIndex = -1, h.focus()); }
 function ask(title, text, yes, fn, danger = true) { dialog(`<h2>${esc(title)}</h2><p>${esc(text)}</p><div class="row"><button type="button" class="btn ${danger ? "danger" : "primary"}" id="yes">${esc(yes)}</button>${btn("close", "Cancel")}</div>`); $("#yes").onclick = () => { $("#dialog").close(); fn(); }; }
 const download = (name, blob) => { Docs.save(blob, name); toast(`Downloaded ${name}`); };
@@ -127,9 +127,9 @@ function alerts() { // [urgency, text, link]
     const q = C.chosen(d); if (q && soon(q.validUntil, 7)) out.push([1, `${d.title}: supplier price ${q.validUntil < t ? "expired" : "expires " + say(q.validUntil)}`, L + "/suppliers"]);
     for (const m of d.comms) if (!m.done && soon(m.follow, 0)) out.push([1, `${d.title}: follow up with ${m.who || "your contact"}`, L + "/messages"]);
     for (const k of d.tasks) if (!k.done && soon(k.due, 3)) out.push([1, `${d.title}: ${k.text}`, L + "/tasks"]);
-    const s = d.ship || {}; if ((C.cents(s.supplierOwed) || 0) > (C.cents(s.supplierPaid) || 0) && soon(s.supplierDue, 14)) out.push([0, `${d.title}: supplier payment due ${say(s.supplierDue)}`, L + "/award"]);
+    const s = d.ship || {}; if ((C.cents(s.supplierOwed) || 0) > (C.cents(s.supplierPaid) || 0) && soon(s.supplierDue, Math.max(...Safety.alertDays(S.prefs), 1))) out.push([0, `${d.title}: supplier payment due ${say(s.supplierDue)}`, L + "/payments"]);
     if (d.award?.deliverBy && !s.deliveredOn && soon(d.award.deliverBy, 10)) out.push([0, `${d.title}: delivery due ${say(d.award.deliverBy)}`, L + "/award"]);
-    if (C.cents(s.invoiceAmt) && !C.cents(s.paidAmt) && C.isDay(s.payDue) && s.payDue < t) out.push([0, `${d.title}: government payment is late`, L + "/award"]); }
+    if (C.cents(s.invoiceAmt) && !C.cents(s.paidAmt) && C.isDay(s.payDue) && s.payDue < t) out.push([0, `${d.title}: government payment is late`, L + "/payments"]); }
   for (const s of S.suppliers) if (soon(s.followUp, 0)) out.push([1, `Follow up with ${s.name}`, `suppliers/${s.id}`]);
   if (active().length && (!S.lastBackup || C.diffDays(S.lastBackup, t) >= 7)) out.push([2, S.lastBackup ? "Your last backup is over a week old" : "You haven't made a backup yet", "settings"]);
   if (feedAge() > 3) out.push([2, "The request list is more than 3 days old. Check SAM.gov directly", "find"]);
@@ -169,6 +169,7 @@ for (const e of ["pointerup", "pointercancel"]) addEventListener(e, () => { down
 function onField(e) {
   const el = e.target, path = el.dataset.b ?? el.dataset.f; if (path === undefined) return;
   const v = el.type === "checkbox" ? el.checked : el.value;
+  if (path.startsWith("prefs/") && !path.startsWith("prefs/w_")) { if (e.type === "change") changePolicy(path.slice(6), v); return; } // limits are never changed while typing
   if (el.dataset.f !== undefined) F[path] = v; else { set(path, v); Actions.changed?.(path, v, e.type); save(); }
   if (e.type === "input") { if (el.tagName !== "TEXTAREA" && !["date", "checkbox"].includes(el.type) && el.tagName !== "SELECT") later(450); }
   else if (el.type !== "date") later(30);
