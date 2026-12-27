@@ -15,6 +15,23 @@ Updated December 27, 2026. Tick an item only after it has been tested.
 - [x] Encrypted backup, import cleaning and spreadsheet formula protection
 - [x] Research: 18 requests checked, 3 in depth, 6 scrubber listings compared
 
+## Deal Command Center upgrade
+- [x] Pursue contract creates one workspace with facts, leads, files, tasks and history
+- [x] Next action, 27 proof-based steps, daily briefing with 15, 30 and 60 minute plans
+- [x] Negotiation: call plans, highest price, 34 supplier messages, 16 government messages, 27 answers, 18 ideas, practice calls
+- [x] Evidence with a type, source, date and expiry. It stops counting when the deal changes
+- [x] Supplier terms (23 questions), who pays (13 problems), 21 stress tests, date conflicts
+- [x] Submission review and supplier order review, award comparison, payments and closing
+- [x] Risk center across deals, scrubber walkthrough, $12,000 example
+- [x] Browser journeys: full deal, rejected quote, failed negotiation
+
+## Financial safety policy upgrade
+- [ ] One policy engine, with history and a warning before limits are loosened
+- [ ] Payment protection center, delay response and invoice checks
+- [ ] Payment coaching, messages and answers
+- [ ] Payment structure comparison, financing and factoring
+- [ ] Safety panel and decision on every deal, applied across the site
+
 ## Not done or limited
 - State, county and school bids are added by hand. No approved public feed was found.
 - Prices are public web prices. No supplier has been contacted and no profit is confirmed.

@@ -45,7 +45,7 @@ const get = path => { const [o, k] = at(path); return o ? Array.isArray(o) ? o.f
 const set = (path, v) => { const [o, k] = at(path); if (o && !["__proto__", "constructor", "prototype"].includes(k)) o[k] = v; };
 
 // ---- Small building blocks ----
-const I = { home: "M3 11l9-8 9 8v10h-6v-6H9v6H3z", start: "M5 3v18M5 4h13l-3 4 3 4H5", find: "M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l5 5", deals: "M3 7h18v13H3zM9 7V4h6v3M3 12h18", sup: "M2 6h12v10H2zM14 10h4l4 3v3h-8zM6 19a2 2 0 100-4 2 2 0 000 4zM18 19a2 2 0 100-4 2 2 0 000 4z", money: "M4 4h16v16H4zM8 16v-4M12 16V8M16 16v-6", docs: "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6", comp: "M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6zM9 12l2 2 4-4", learn: "M3 5h7l2 2 2-2h7v14h-7l-2 2-2-2H3zM12 7v14", set: "M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4", bell: "M6 16V11a6 6 0 0112 0v5l2 2H4zM10 21h4", help: "M12 3a9 9 0 100 18 9 9 0 000-18zM9.5 9.5a2.5 2.5 0 114 2c-1 .7-1.5 1-1.5 2M12 17v.1", menu: "M4 6h16M4 12h16M4 18h16", back: "M15 5l-7 7 7 7", x: "M6 6l12 12M18 6L6 18", plus: "M12 5v14M5 12h14" };
+const I = { talk: "M4 5h16v11H9l-5 4zM8 9h8M8 12h5", alert: "M12 4l9 16H3zM12 10v4M12 17v.1", play: "M12 3a9 9 0 100 18 9 9 0 000-18zM10 8l6 4-6 4z", home: "M3 11l9-8 9 8v10h-6v-6H9v6H3z", start: "M5 3v18M5 4h13l-3 4 3 4H5", find: "M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l5 5", deals: "M3 7h18v13H3zM9 7V4h6v3M3 12h18", sup: "M2 6h12v10H2zM14 10h4l4 3v3h-8zM6 19a2 2 0 100-4 2 2 0 000 4zM18 19a2 2 0 100-4 2 2 0 000 4z", money: "M4 4h16v16H4zM8 16v-4M12 16V8M16 16v-6", docs: "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6", comp: "M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6zM9 12l2 2 4-4", learn: "M3 5h7l2 2 2-2h7v14h-7l-2 2-2-2H3zM12 7v14", set: "M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4", bell: "M6 16V11a6 6 0 0112 0v5l2 2H4zM10 21h4", help: "M12 3a9 9 0 100 18 9 9 0 000-18zM9.5 9.5a2.5 2.5 0 114 2c-1 .7-1.5 1-1.5 2M12 17v.1", menu: "M4 6h16M4 12h16M4 18h16", back: "M15 5l-7 7 7 7", x: "M6 6l12 12M18 6L6 18", plus: "M12 5v14M5 12h14" };
 const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${I[n]}"/></svg>`;
 const tag = (t, c = "gray") => `<span class="tag ${c}">${esc(t)}</span>`;
 const btn = (act, label, { id = "", cls = "", x = "", dis } = {}) => `<button type="button" class="btn ${cls}" data-act="${act}" data-id="${esc(id)}" data-x="${esc(x)}"${dis ? " disabled" : ""}>${label}</button>`;
@@ -88,7 +88,8 @@ const norm = s => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 let FEEDMAP = new Map();
 const feed = () => window.FEED || { meta: {}, items: [] };
 const allRequests = () => [...S.imported.map(x => ({ flags: [], ...x, mine: true })), ...feed().items];
-function sync() { // compares saved requests with the latest data, and flags anything that changed
+function sync() { for (const d of S.deals) if (!d.files.length) d.files = Flow.files(); // compares saved requests with the latest data, and flags anything that changed
+  
   FEEDMAP = new Map(feed().items.map(i => [norm(i.sol), i])); let changed = 0;
   for (const d of S.deals) { const i = d.sol && FEEDMAP.get(norm(d.sol)); if (!i) continue;
     if (!d.fp) { d.fp = i.fp; if (d.opp && d.opp !== i.id) flagChange(d, i); continue; }
@@ -114,33 +115,7 @@ function ease(i) {
 }
 
 // ---- What needs doing ----
-function nextStep(d) { // one clear action for a deal: [text, tab]
-  const n = C.stageNo(d.stage), q = C.chosen(d), f = C.funding(d, S.prefs), a = d.award || {}, s = d.ship || {};
-  if (C.CLOSED.includes(d.stage)) return ["Nothing to do", "overview"];
-  if (d.stage === "On hold") return ["Decide whether to restart this deal", "overview"];
-  if (d.amended) return ["Review the changed government notice", "overview"];
-  if (n < C.stageNo("Submitted")) {
-    if (d.canceled || (C.deadline(d.due) && C.deadline(d.due) < new Date())) return ["Mark this deal as passed or expired", "overview"];
-    if (!d.due || !d.facts.product) return ["Add the product and deadline from the official documents", "overview"];
-    if (!d.reqs.length) return ["List what the government requires", "requirements"];
-    if (d.comp.setaside?.status !== "yes" && d.comp.setaside?.status !== "na") return ["Confirm you may quote on this request", "compliance"];
-    if (!d.quotes.length) return ["Find a supplier", "suppliers"];
-    if (!q) return ["Contact suppliers, then choose one", "suppliers"];
-    if (C.QUOTE_STEPS.indexOf(q.step) < 4) return [`Get a written quote from ${q.name || "the supplier"}`, "suppliers"];
-    if (d.reqs.some(r => r.status !== "Verified match")) return ["Prove each requirement with supplier evidence", "requirements"];
-    if (f.color === "gray") return ["Fill in the missing costs and dates", "financials"];
-    if (f.color !== "green") return ["Review the funding risk", "financials"];
-    if (C.CORE_RULES.some(k => !["yes", "na"].includes(d.comp[k]?.status))) return ["Finish the compliance review", "compliance"];
-    return ["Prepare the quote and do a final check", "documents"];
-  }
-  if (["Submitted", "Awaiting decision"].includes(d.stage)) return ["Check for a decision, and keep the supplier's quote valid", "messages"];
-  if (n < C.stageNo("Supplier order placed")) return [AWARD.every(([k]) => a[k]) ? "Place the supplier order yourself" : "Check that the award is real", "award"];
-  if (n < C.stageNo("Delivered")) return ["Track the delivery", "award"];
-  if (n < C.stageNo("Invoiced")) return [d.stage === "Accepted" ? "Send a proper invoice" : "Get written acceptance", "award"];
-  if (!C.cents(s.paidAmt)) return ["Track the government's payment", "award"];
-  if ((C.cents(s.supplierOwed) || 0) > (C.cents(s.supplierPaid) || 0)) return ["Pay the supplier", "award"];
-  return ["Record the final costs and close the deal", "award"];
-}
+function nextStep(d) { const x = Steps.next(d, S); return [x.title, x.tab]; } // one clear action for a deal: [text, tab]
 const AWARD = [["official", "The contract document names your business and the right contract number"], ["called", "You called or emailed the office using contact details from the official notice"], ["terms", "Quantity, price, address and delivery date match your quote"], ["supplier", "Your supplier has reconfirmed price, stock and terms in writing"], ["money", "You have checked the funding risk again with today's dates"]];
 const active = () => S.deals.filter(d => !d.practice && !C.CLOSED.includes(d.stage));
 function alerts() { // [urgency, text, link]
@@ -164,7 +139,7 @@ const feedAge = () => feed().meta.fileDate ? Math.floor((Date.now() - Date.parse
 const setupDone = () => { const r = Start.ROADMAP.filter(x => !x.state || x.state === S.profile.state), live = r.filter(x => S.roadmap[x.id]?.status !== "na"); return [live.filter(x => S.roadmap[x.id]?.status === "done").length, live.length, live.find(x => !["done", "working"].includes(S.roadmap[x.id]?.status)) || null, live]; };
 
 // ---- Shell and routing ----
-const NAV = [["Overview", [["dashboard", "Dashboard", "home"], ["start", "Getting started", "start"]]], ["Business", [["find", "Find contracts", "find"], ["deals", "My deals", "deals"], ["suppliers", "Suppliers", "sup"], ["financials", "Financials", "money"], ["documents", "Documents", "docs"]]], ["Resources", [["compliance", "Compliance", "comp"], ["learn", "Learning center", "learn"], ["settings", "Settings", "set"]]]];
+const NAV = [["Overview", [["dashboard", "Dashboard", "home"], ["deals", "Deal Command Center", "deals"], ["start", "Getting started", "start"]]], ["Business", [["find", "Find contracts", "find"], ["negotiate", "Negotiation center", "talk"], ["risk", "Risk center", "alert"], ["suppliers", "Suppliers", "sup"], ["financials", "Financials", "money"], ["documents", "Documents", "docs"]]], ["Resources", [["compliance", "Compliance", "comp"], ["practice", "Practice", "play"], ["learn", "Learning center", "learn"], ["settings", "Settings", "set"]]]];
 const parts = () => (location.hash.replace(/^#\/?/, "") || "dashboard").split("/").map(p => { try { return decodeURIComponent(p); } catch { return p; } });
 let last = "", timer;
 function render() {

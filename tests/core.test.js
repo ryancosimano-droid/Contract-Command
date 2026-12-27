@@ -1,12 +1,13 @@
 // Run with: node --test tests/
-const test = require("node:test"), eq = require("node:assert/strict"), C = require("../js/core.js");
-const base = () => C.newDeal({ price: { unit: "8000", qty: "1", freight: "0", price: "10500" }, cash: { term: "net60", start: "2027-01-02", accepted: "2027-01-10", invoiced: "2027-01-10", govNet: "30", deposit: "0", guarantee: "none", documented: true, ordered: "2027-01-02" } });
+const test = require("node:test"), eq = require("node:assert/strict"), C = require("../js/core.js"), { good, prove } = require("./fixture.js");
+const OLDER = { ...C.PREFS, strict: false, minNet: "60", buffer: "15", stress: ["gov15"] }; // looser limits chosen by hand, used to test the calculations
+const base = () => prove(C.newDeal({ price: { unit: "8000", qty: "1", freight: "0", price: "10500" }, cash: { term: "net60", start: "2027-01-02", accepted: "2027-01-10", invoiced: "2027-01-10", govNet: "30", deposit: "0", guarantee: "none", ordered: "2027-01-02" } }), ["terms"], "agreement");
 test("required scenario", () => {
   const d = base(), r = C.cash(d), p = r.pricing;
   eq.equal(p.gross, 250000); eq.equal(p.grossMargin.toFixed(2), "23.81"); eq.equal(p.markup.toFixed(2), "31.25");
   eq.equal(r.supplierDue, "2027-03-03"); eq.equal(r.govPaid, "2027-02-09"); eq.equal(r.need, 0); eq.equal(r.buffer, 22); eq.equal(r.obligation, 800000);
   const s = Object.fromEntries(C.stress(d).map(x => [x.key, x])); eq.equal(s.gov30.need, 800000); eq.equal(s.gov15.need, 0); eq.equal(s.gov60.need, 800000);
-  eq.equal(C.funding(d).color, "green");
+  eq.equal(C.funding(d, OLDER).color, "green"); eq.notEqual(C.funding(d).color, "green", "strict protection must not call this safe");
 });
 test("unknown information is never green", () => {
   for (const cut of [d => delete d.cash.term, d => delete d.cash.start, d => { delete d.cash.accepted; delete d.cash.invoiced; }, d => delete d.price.unit, d => delete d.price.freight, d => delete d.price.price]) {
@@ -14,7 +15,7 @@ test("unknown information is never green", () => {
   }
   let d = base(); delete d.cash.guarantee; eq.equal(C.funding(d).color, "yellow");
   d = base(); delete d.cash.deposit; eq.equal(C.funding(d).color, "yellow");
-  d = base(); d.cash.documented = false; eq.equal(C.funding(d).color, "yellow");
+  d = base(); d.ev = {}; d.cash.documented = true; eq.equal(C.funding(d, OLDER).color, "yellow");
   d = base(); d.cash.guarantee = "yes"; eq.equal(C.funding(d).color, "yellow");
 });
 test("limits: prepay, deposits, guarantees and borrowing", () => {
@@ -43,8 +44,8 @@ test("pricing maths", () => {
 });
 test("score needs evidence, and blockers override it", () => {
   const s = C.blank(), d = C.newDeal({ title: "x" }); let r = C.score(d, s); eq.equal(r.total, 0); eq.equal(r.evidence, 0); eq.equal(r.rec, "Find suppliers");
-  const g = { ...base(), facts: { where: "Ohio", deliverBy: "2099-02-01", install: "No", training: "No", respond: "Email" }, reqs: [{ id: "a", status: "Verified match" }], quotes: [{ id: "q", step: "Fulfillment confirmed" }], chosen: "q", comp: Object.fromEntries(C.CORE_RULES.map(k => [k, { status: "yes" }])), due: "2099-01-01" };
-  g.cash.delivered = "2027-01-08"; r = C.score(g, s); eq.equal(r.total, 100); eq.equal(r.rec, "Ready for owner review"); eq.equal(r.blockers.length, 0);
+  const g = { ...good().d, facts: { where: "Ohio", deliverBy: "2099-02-01", install: "No", training: "No", respond: "Email" }, due: "2099-01-01" };
+  r = C.score(g, s); eq.equal(r.total, 100); eq.equal(r.rec, "Ready for owner review"); eq.equal(r.blockers.length, 0);
   for (const [k, v] of [["due", "2020-01-01"], ["canceled", true]]) { const b = { ...g, [k]: v }; eq.equal(C.score(b, s).rec, "Pass"); }
   eq.equal(C.score({ ...g, comp: { ...g.comp, setaside: { status: "no" } } }, s).rec, "Pass");
   eq.equal(C.score({ ...g, amended: true }, s).rec, "Compliance review required");
@@ -53,7 +54,7 @@ test("score needs evidence, and blockers override it", () => {
 });
 test("old backups upgrade without losing anything", () => {
   const old = { deals: [{ id: "scrubber", t: 'Ride-on "40"', stage: "Checking", qty: "1", cost: "9000", ship: "600", other: "5", price: "12000", supplier: "Acme", hold: "2027-03-01", pay: "upfront", notes: "hello", due: "2027-01-07T17:00:00-08:00", lead: "1".repeat(32) }, { id: "mine1", t: "Mine", stage: "Won", pay: "later" }], set: { sam: true, name: "Pat" } };
-  const s = C.load(old), d = s.deals[0]; eq.equal(s.schema, 2); eq.equal(d.practice, true); eq.equal(s.deals[1].practice, false); eq.equal(s.deals[1].stage, "Award received");
+  const s = C.load(old), d = s.deals[0]; eq.equal(s.schema, 3); eq.equal(d.practice, true); eq.equal(s.deals[1].practice, false); eq.equal(s.deals[1].stage, "Award received");
   eq.equal(C.pricing(d.price).profit, 1200000 - 960500); eq.equal(d.cash.term, "prepay"); eq.equal(d.quotes[0].name, "Acme"); eq.equal(d.quotes[0].validUntil, "2027-03-01"); eq.equal(d.notes, "hello");
   eq.equal(s.roadmap.sam.status, "done"); eq.equal(s.profile.name, "Pat"); eq.deepEqual(C.load(JSON.parse(JSON.stringify(s))), s);
 });

@@ -2,12 +2,7 @@
 const slug = s => (String(s || "deal").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50)) || "deal";
 const to = h => { const n = "#/" + h; if (location.hash === n) render(); else location.hash = n; };
 const remove = (label, arr, id) => undoable(label, () => { const i = arr.findIndex(x => x.id === id); if (i >= 0) arr.splice(i, 1); });
-const PRICE_OF = d => { const q = C.chosen(d); if (!q) return; if (C.cents(q.unit) !== null) d.price.unit = q.unit; if (C.cents(q.freight) !== null) d.price.freight = q.freight; if (q.term) d.cash.term = q.term; if (C.cents(q.deposit) !== null) d.cash.deposit = q.deposit; if (q.guarantee) d.cash.guarantee = q.guarantee === "No" ? "none" : "yes"; d.cash.documented = C.QUOTE_STEPS.indexOf(q.step) >= 7; };
-function track(i) {
-  const old = tracked(i); if (old) return to("deals/" + old.id);
-  const f = FEEDMAP.get(norm(i.sol)) || i, d = C.newDeal({ title: f.t || f.title, sol: f.sol, opp: f.mine ? "" : f.id, due: f.due, agency: [f.ag || f.agency, f.off].filter(Boolean).join(", "), setaside: SA[f.sa || ""] || f.sa || "", url: f.mine ? (web(f.url) ? f.url : "") : `https://sam.gov/workspace/contract/opp/${f.id}/view`, fp: f.fp || "", stage: "Initial review" });
-  if (f.sum) d.notes = "Notice summary: " + f.sum; log(d, "Started tracking this request"); S.deals.unshift(d); save(); to("deals/" + d.id); toast("Added to My deals. Next, copy the details from the official notice.");
-}
+const PRICE_OF = d => { const q = C.chosen(d); if (!q) return; if (C.cents(q.unit) !== null) d.price.unit = q.unit; if (C.cents(q.freight) !== null) d.price.freight = q.freight; if (q.term) d.cash.term = q.term; if (C.cents(q.deposit) !== null) d.cash.deposit = q.deposit; if (q.guarantee) d.cash.guarantee = q.guarantee === "No" ? "none" : "yes"; };
 async function reload() { // loads the newest published request file, even when opened from disk
   toast("Checking for newer requests"); const before = feed().meta.fileDate;
   await new Promise(r => { const s = document.createElement("script"); s.src = "data/opportunities.js?t=" + Date.now(); s.onload = s.onerror = e => { s.remove(); r(e.type); }; document.head.append(s); }).then(t => {
@@ -41,6 +36,8 @@ function setStage(d, to, why) { const old = d.stage; undoable(`Moved to ${to}`, 
 function tryStage(d, next) {
   const n = C.stageNo(next), cur = C.stageNo(d.stage), stop = [];
   if (n > cur && n >= C.stageNo("Government quote preparation") && cur < C.stageNo("Submitted")) stop.push(...C.blockers(d, S).map(b => b.text));
+  if (n >= C.stageNo("Submitted") && cur < C.stageNo("Submitted")) { const r = Flow.submitReview(d, S); if (r.why.length) stop.push(`The submission review says "${r.rec.toLowerCase()}": ${r.why.slice(0, 4).map(w => w.label.toLowerCase()).join(", ")}.`); }
+  if (n >= C.stageNo("Supplier order placed") && cur < C.stageNo("Supplier order placed")) { const r = Flow.orderReview(d, S); if (r.why.length) stop.push(`The order review says "${r.rec.toLowerCase()}": ${r.why.slice(0, 4).map(w => w.label.toLowerCase()).join(", ")}.`); }
   if (n >= C.stageNo("Supplier order placed") && cur < C.stageNo("Supplier order placed")) stop.push(...AWARD.filter(([k]) => !d.award[k]).map(x => "Not confirmed: " + x[1][0].toLowerCase() + x[1].slice(1) + "."));
   if (n >= C.stageNo("Invoiced") && cur < C.stageNo("Invoiced") && !d.ship.acceptedOn) stop.push("No acceptance date is recorded.");
   if (next === "Closed" && C.cents(d.ship.finalCost) === null) stop.push("The final total cost isn't recorded, so real profit can't be worked out.");
@@ -53,8 +50,7 @@ const printDoc = doc => { $("#print").innerHTML = Docs.html(doc); print(); };
 const push = (id, key, item) => { const d = deal(id); d[key].push({ id: C.uid(), ...item }); save(); render(); };
 
 Object.assign(Actions, {
-  changed(path, v, type) { const m = /^deals\/([^/]+)\/(?!award\/final|notes|comms|tasks|ship)(\w+)/.exec(path); if (m && type === "change") { const d = deal(m[1]); if (d?.approved) { d.approved = false; log(d, "The deal changed, so the final check must be done again"); } } if (/^deals\/[^/]+\/facts\/qty$/.test(path)) { const d = deal(path.split("/")[1]); if (type === "change" && !d.price.qty && C.number(v)) d.price.qty = v; } if (path === "profile/name" || path === "theme") {} },
-  track: id => { const i = allRequests().find(x => x.id === id), p = Research.PICKS.find(x => x.id === id); if (i || p) track(i || { ...p, t: p.title, ag: p.agency }); },
+  changed(path, v, type) { onDealChange(path, v, type); const m = /^deals\/([^/]+)\/(?!award\/|notes|comms|tasks|ship|ev|gaps|flow|drafts|sent|close|files)(\w+)/.exec(path); if (m && type === "change") { const d = deal(m[1]); if (d?.approved) { d.approved = false; log(d, "The deal changed, so the final check must be done again"); } } if (/^deals\/[^/]+\/facts\/qty$/.test(path)) { const d = deal(path.split("/")[1]); if (type === "change" && !d.price.qty && C.number(v)) d.price.qty = v; } if (path === "profile/name" || path === "theme") {} },
   watch: id => { S.watch = S.watch.includes(id) ? S.watch.filter(x => x !== id) : [...S.watch, id]; save(); render(); },
   refresh: reload, more: () => { F.show = +(F.show || 30) + 30; render(); },
   clearF: () => { FKEYS.forEach(k => delete F["find/" + k]); render(); },
@@ -69,7 +65,7 @@ Object.assign(Actions, {
       const i = { id: "i" + C.uid(), t: v("aT"), sol: v("aS"), ag: v("aA"), level: v("aL"), due: v("aD") ? v("aD") + ":00" : "", url: v("aU"), type: "open", posted: C.today() }; S.imported.unshift(i); save(); $("#dialog").close(); to("find/request/" + i.id); };
   },
   delReq: id => { to("find"); remove("Request deleted", S.imported, id); },
-  newDeal() { const d = C.newDeal({ title: "New deal" }); log(d, "Deal created"); S.deals.unshift(d); save(); to("deals/" + d.id); }, showPractice: () => { F["deals/show"] = "practice"; render(); },
+  newDeal() { const d = C.newDeal({ title: "New deal", files: Flow.files() }); log(d, "Deal created"); S.deals.unshift(d); save(); to("deals/" + d.id); }, showPractice: () => { F["deals/show"] = "practice"; render(); },
   reviewed: id => undoable("Marked as reviewed. Check your prices and requirements again.", () => { const d = deal(id); if (d.newDue) d.due = d.newDue; if (d.newId) { d.opp = d.newId; d.url = `https://sam.gov/workspace/contract/opp/${d.newId}/view`; } d.reqs.forEach(r => { if (r.status === "Verified match") r.status = "Requires clarification"; }); d.amended = false; d.newDue = d.newId = ""; log(d, "New version of the notice reviewed. Verified requirements need confirming again"); }),
   dealMenu(id) { const d = deal(id); dialog(`<h2>${esc(d.title)}</h2><div class="col">${btn("copyDeal", "Make a copy", { id })}${btn("holdDeal", d.stage === "On hold" ? "Take off hold" : "Put on hold", { id })}${btn("passDeal", "Pass on this deal", { id })}${btn("delDeal", "Delete this deal", { id, cls: "danger" })}</div>`); },
   copyDeal: id => { const d = JSON.parse(JSON.stringify(deal(id))); d.id = C.uid(); d.title += " (copy)"; d.log = []; log(d, "Copied from another deal"); S.deals.unshift(d); save(); $("#dialog").close(); to("deals/" + d.id); },
@@ -85,7 +81,6 @@ Object.assign(Actions, {
   bookPick: (id, x) => { const s = supplier(x); $("#dialog").close(); push(id, "quotes", { ...s, id: C.uid(), book: s.id, unit: "", freight: "", validUntil: "", step: C.QUOTE_STEPS.indexOf(s.step) > 3 ? "Contacted" : s.step || "Discovered", term: "", deposit: "", guarantee: "" }); toast("Added. Get a new quote for this deal."); },
   addSup: () => { const s = { id: C.uid(), name: "", step: "Discovered" }; S.suppliers.push(s); save(); to("suppliers/" + s.id); }, delSup: id => ask("Delete this supplier?", "Deals that already use it keep their own copy.", "Delete supplier", () => { to("suppliers"); remove("Supplier deleted", S.suppliers, id); }),
   copyMsg: () => copy($("#msg").value), saveMsg: id => download(`message-${slug(deal(id).title)}.txt`, new Blob([$("#msg").value], { type: "text/plain" })),
-  logMsg: (id, name) => { const d = deal(id); d.comms.unshift({ id: C.uid(), date: C.today(), who: C.chosen(d)?.name || "", how: "Email", text: `Sent: ${name}`, follow: C.addDays(C.today(), 3) }); log(d, `Recorded a message: ${name}`); save(); render(); toast("Recorded, with a follow-up in 3 days"); },
   addComm: id => push(id, "comms", { date: C.today(), how: "Email" }), delComm: (id, x) => remove("Entry deleted", deal(id).comms, x), addTask: id => push(id, "tasks", { text: "", due: "" }), delTask: (id, x) => remove("Task deleted", deal(id).tasks, x),
   advice(id) { const d = deal(id), open = Start.RULES.filter(r => !["yes", "na"].includes(d.comp[r.k]?.status)); const by = {}; for (const r of open) (by[r.who] ||= []).push(r); const text = `Questions about ${d.title}${d.sol ? ` (${d.sol})` : ""}\n\n` + Object.entries(by).map(([w, rs]) => `${w}\n${rs.map(r => `- ${r.name}: Does this apply here? ${r.check}`).join("\n")}`).join("\n\n"); dialog(`<h2>Questions for an adviser</h2><p>Bring these to a free APEX meeting, or send them to the person named.</p><div class="field"><label class="sr" for="msg2">Questions</label><textarea id="msg2" rows="14">${esc(text)}</textarea></div><button type="button" class="btn primary" id="cq">Copy</button>`); $("#cq").onclick = () => copy($("#msg2").value); },
   docx: (id, k) => out(k, id, "docx"), xlsx: (id, k) => out(k, id, "xlsx"), csv: (id, k) => out(k, id, "csv"), print: (id, k) => printDoc(build(k, deal(id))),
